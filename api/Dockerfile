@@ -3,7 +3,7 @@
 # ---------- Stage 1: build a fully static Go binary ----------
 # Runs on the BUILD machine's native CPU and cross-compiles for the target
 # (amd64 or arm64), so multi-arch builds in CI stay fast (no emulation).
-FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src
