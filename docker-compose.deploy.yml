@@ -1,0 +1,127 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SERVER deployment file: the only file the server needs (plus .env).
+#
+# Nothing is built on the server and no source code lives there:
+# every image (with its config and website baked in) is built by GitHub Actions
+# and pulled from GitHub Container Registry (GHCR).
+#
+#   docker compose -f docker-compose.deploy.yml --profile sandboxes pull
+#   docker compose -f docker-compose.deploy.yml up -d
+#
+# Required in .env:  IMAGE_PREFIX=ghcr.io/<github-user>/correctcode
+#                    POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+#                    BASIC_AUTH_USER / BASIC_AUTH_PASSWORD   (strongly recommended)
+# ─────────────────────────────────────────────────────────────────────────────
+name: correctcode
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: always
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }   # never fill the server's disk
+
+services:
+  nginx:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}-nginx:${TAG:-latest}
+    environment:
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - nginx_logs:/var/log/nginx/judge
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [public-net]
+    restart: always
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  api:
+    <<: *hardened
+    image: ${IMAGE_PREFIX}-api:${TAG:-latest}
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DOCKER_PROXY_URL: http://socket-proxy:2375
+      SANDBOX_PYTHON_IMAGE: ${IMAGE_PREFIX}-sandbox-python:${TAG:-latest}
+      SANDBOX_CPP_IMAGE: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
+      MAX_CONCURRENT_SANDBOXES: ${MAX_CONCURRENT_SANDBOXES:-4}
+      APP_VERSION: ${TAG:-latest}
+    read_only: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      socket-proxy:
+        condition: service_started
+    networks: [public-net, internal-net]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal-net]
+    restart: always
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      EXEC: 0
+      IMAGES: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      BUILD: 0
+      SYSTEM: 0
+      SECRETS: 0
+      SERVICES: 0
+    volumes:
+      # The ONE unavoidable host dependency: the sandboxes are containers,
+      # so something must talk to the server's Docker engine.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal-net]
+    restart: always
+
+  log-shipper:
+    <<: *hardened
+    image: ${IMAGE_PREFIX}-log-shipper:${TAG:-latest}
+    read_only: true
+    network_mode: "none"
+    volumes:
+      - nginx_logs:/var/log/nginx/judge:ro
+      - vector_data:/var/lib/vector
+    depends_on: [nginx]
+
+  # Never started: listed only so `--profile sandboxes pull` downloads the images
+  # the API launches on demand (the API itself is not allowed to pull images).
+  sandbox-python:
+    image: ${IMAGE_PREFIX}-sandbox-python:${TAG:-latest}
+    profiles: [sandboxes]
+  sandbox-cpp:
+    image: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
+    profiles: [sandboxes]
+
+volumes:
+  pg_data:
+  nginx_logs:
+  vector_data:
+
+networks:
+  public-net:
+    driver: bridge
+  internal-net:
+    driver: bridge
+    internal: true

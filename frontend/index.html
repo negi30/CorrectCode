@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0a0a0a" />
+  <title>CorrectCode</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2322c55e'/><path d='M9 16l5 5 9-10' stroke='%23000' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- ===== Top bar ===== -->
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 16.5l5.5 5.5L24 10.5" /></svg></span>
+      <span class="brand-name">Correct<span>Code</span></span>
+    </a>
+
+    <div class="problem-nav" aria-label="Problem navigation">
+      <button class="icon-btn" id="btn-prev" title="Previous problem (Alt + ←)">‹</button>
+      <button class="nav-title" id="nav-title" title="All problems">Problems</button>
+      <button class="icon-btn" id="btn-next" title="Next problem (Alt + →)">›</button>
+    </div>
+
+    <div class="topbar-right">
+      <a class="gh-link" href="https://github.com/negi30" target="_blank" rel="noopener noreferrer" title="negi30 on GitHub" aria-label="negi30 on GitHub">
+        <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span>negi30</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <!-- ===== Left: problem side ===== -->
+    <section class="pane left" id="pane-left">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-left="problem"><span class="ico">▤</span>Problem</button>
+        <button class="tab" data-left="list"><span class="ico">☰</span>All Problems</button>
+        <button class="tab" data-left="submissions"><span class="ico">↻</span>Submissions</button>
+        <button class="tab" data-left="infra"><span class="ico">⬢</span>Under the Hood</button>
+      </nav>
+
+      <div class="pane-body" id="left-problem">
+        <article id="problem" class="problem">
+          <div class="skeleton w60"></div><div class="skeleton w30"></div><div class="skeleton"></div><div class="skeleton w80"></div>
+        </article>
+      </div>
+
+      <div class="pane-body hidden" id="left-list">
+        <div class="list-head">
+          <input id="problem-search" type="search" placeholder="Search problems…" autocomplete="off" />
+          <span class="muted" id="solved-count"></span>
+        </div>
+        <ul id="problem-list" class="problem-list"></ul>
+      </div>
+
+      <div class="pane-body hidden" id="left-submissions">
+        <div class="table-wrap">
+          <table class="subs">
+            <thead><tr><th>#</th><th>Problem</th><th>Language</th><th>Verdict</th><th>Tests</th><th>Runtime</th><th>When</th></tr></thead>
+            <tbody id="submissions"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="pane-body hidden" id="left-infra">
+        <div id="infra"></div>
+      </div>
+    </section>
+
+    <!-- drag to resize the two panes -->
+    <div class="splitter-v" id="splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize · double-click to reset"><span></span></div>
+
+    <!-- ===== Right: editor side ===== -->
+    <section class="pane right" id="pane-right">
+      <nav class="tabs editor-tabs">
+        <span class="tab active file-tab" id="file-tab">main.py</span>
+        <div class="spacer"></div>
+        <button class="icon-btn small" id="btn-font-down" title="Smaller font">A−</button>
+        <button class="icon-btn small" id="btn-font-up" title="Bigger font">A+</button>
+        <button class="icon-btn small" id="btn-copy" title="Copy code">⧉</button>
+        <button class="icon-btn small" id="btn-reset" title="Reset to starter code">⟲</button>
+        <button class="icon-btn small" id="btn-maximize" title="Maximize editor">⤢</button>
+      </nav>
+
+      <div class="toolbar">
+        <div class="select-wrap">
+          <select id="lang" aria-label="Language">
+            <option value="python">Python 3</option>
+            <option value="cpp">C++</option>
+          </select>
+        </div>
+        <div class="spacer"></div>
+        <button id="btn-run" class="btn-run" title="Run (Ctrl/⌘ + Enter)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg><span>Run</span>
+        </button>
+        <button id="btn-submit" class="btn-submit" title="Submit (Ctrl/⌘ + Shift + Enter)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Submit</span>
+        </button>
+      </div>
+
+      <div class="editor" id="editor">
+        <pre class="gutter" id="gutter" aria-hidden="true">1</pre>
+        <div class="code-area">
+          <pre class="highlight" id="highlight" aria-hidden="true"></pre>
+          <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Code editor"></textarea>
+        </div>
+      </div>
+
+      <div class="statusbar">
+        <span id="cursor-pos">Ln 1, Col 1</span>
+        <span>Spaces: 4</span>
+        <span id="save-state">Saved locally</span>
+        <div class="spacer"></div>
+        <span class="kbd-hint"><kbd>⌘</kbd><kbd>↵</kbd> run · <kbd>⌘</kbd><kbd>⇧</kbd><kbd>↵</kbd> submit</span>
+      </div>
+
+      <!-- drag to resize editor vs console -->
+      <div class="splitter-h" id="splitter-h" role="separator" aria-orientation="horizontal" title="Drag to resize · double-click to reset"><span></span></div>
+
+      <!-- Bottom console -->
+      <div class="console" id="console">
+        <nav class="console-tabs">
+          <button class="ctab active" data-console="testcase">Test Case</button>
+          <button class="ctab" data-console="result">Result <span class="result-dot hidden" id="result-dot"></span></button>
+          <button class="ctab" data-console="attack">Attack Lab 🧪</button>
+          <div class="spacer"></div>
+          <button class="icon-btn small" id="btn-toggle-console" title="Collapse / expand">⌄</button>
+        </nav>
+        <div class="console-body" id="console-testcase">
+          <div class="case-chips" id="case-chips"></div>
+          <label class="field-label" for="stdin">Input (stdin)</label>
+          <textarea id="stdin" spellcheck="false" rows="4"></textarea>
+        </div>
+        <div class="console-body hidden" id="console-result">
+          <div class="empty">
+            <div class="empty-ico">▶</div>
+            <p>Run or submit your code to see the result here.</p>
+          </div>
+        </div>
+        <div class="console-body hidden" id="console-attack">
+          <p class="muted">Each button loads hostile Python code and runs it. Watch the sandbox contain it.</p>
+          <div class="attack-buttons" id="attack-buttons"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-stack" id="toasts" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

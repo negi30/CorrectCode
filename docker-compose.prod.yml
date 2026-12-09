@@ -1,0 +1,31 @@
+# Production override:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#   (or just `make prod`)
+#
+# Dev  (docker-compose.yml): nginx bind-mounts ./nginx and ./frontend -> edit & refresh.
+# Prod (this file):          nginx is a built image with config + website copied in,
+#                            so the running site never depends on loose files in a folder.
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    image: isolated-code-judge-nginx:latest
+    volumes: !override
+      - nginx_logs:/var/log/nginx/judge   # logs still go to the named volume
+    restart: always
+
+  api:
+    restart: always
+  postgres:
+    restart: always
+  socket-proxy:
+    restart: always
+  log-shipper:
+    build: ./vector
+    image: isolated-code-judge-log-shipper:latest
+    command: !reset []
+    volumes: !override
+      - nginx_logs:/var/log/nginx/judge:ro
+      - vector_data:/var/lib/vector
+    restart: always

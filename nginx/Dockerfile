@@ -1,0 +1,6 @@
+# Production nginx image: config + website are BAKED IN (no bind mounts).
+# Build context is the repo root:  docker build -f nginx/Dockerfile .
+FROM nginx:1.27-alpine
+COPY nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=755 nginx/40-basic-auth.sh /docker-entrypoint.d/40-basic-auth.sh
+COPY frontend/ /usr/share/nginx/html/

@@ -1,0 +1,59 @@
+# Vector sidecar: tails nginx logs from the shared (read-only) volume and
+# prints an alert line for every 4xx/5xx response and every nginx error.
+data_dir: /var/lib/vector
+
+sources:
+  nginx_access:
+    type: file
+    include: [/var/log/nginx/judge/access.log]
+    read_from: beginning
+  nginx_error:
+    type: file
+    include: [/var/log/nginx/judge/error.log]
+    read_from: beginning
+
+transforms:
+  parse_access:
+    type: remap
+    inputs: [nginx_access]
+    source: |
+      parsed, err = parse_json(.message)
+      if err == null && is_object(parsed) {
+        . = merge(., object!(parsed))
+        del(.message)
+      }
+
+  only_http_errors:
+    type: filter
+    inputs: [parse_access]
+    condition: '(to_int(.status) ?? 0) >= 400'
+
+  format_alerts:
+    type: remap
+    inputs: [only_http_errors, nginx_error]
+    source: |
+      status = to_int(.status) ?? 0
+      .alert_source = "nginx-sidecar"
+      if status >= 500 {
+        .severity = "CRITICAL"
+        .alert_type = "http_error"
+      } else if status == 429 {
+        .severity = "WARN"
+        .alert_type = "rate_limited"
+      } else if status >= 400 {
+        .severity = "WARN"
+        .alert_type = "http_error"
+      } else {
+        .severity = "ERROR"
+        .alert_type = "nginx_engine_error"
+      }
+      del(.file)
+      del(.host)
+      del(.source_type)
+
+sinks:
+  console_alerts:
+    type: console
+    inputs: [format_alerts]
+    encoding:
+      codec: json

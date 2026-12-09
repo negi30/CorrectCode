@@ -1,0 +1,115 @@
+name: isolated-code-judge
+
+# ┌──────────── public-net ────────────┐   ┌──────── internal-net (internal: true) ────────┐
+# │ browser → nginx:80 ──→ api:8080 ───┼───┼──→ postgres:5432                               │
+# │                                    │   │──→ socket-proxy:2375 ──→ /var/run/docker.sock  │
+# └────────────────────────────────────┘   └───────────────────────────────────────────────┘
+#   log-shipper: network_mode none, reads nginx_logs volume read-only
+#   sandboxes:   created on demand by the API, network none, read-only rootfs
+
+services:
+  # ---------- Edge: the only container with a published port ----------
+  nginx:
+    image: nginx:1.27-alpine
+    environment:
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      # Bind mounts (read-only): edit these on your laptop, no rebuild needed
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend:/usr/share/nginx/html:ro
+      - ./nginx/40-basic-auth.sh:/docker-entrypoint.d/40-basic-auth.sh:ro
+      # Named volume: logs survive `docker compose down` / container recreation
+      - nginx_logs:/var/log/nginx/judge
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [public-net]
+    restart: unless-stopped
+
+  # ---------- Sub-20MB distroless Go API ----------
+  api:
+    build: ./api
+    image: isolated-code-judge-api:latest
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DOCKER_PROXY_URL: http://socket-proxy:2375
+      SANDBOX_PYTHON_IMAGE: judge-sandbox-python:latest
+      SANDBOX_CPP_IMAGE: judge-sandbox-cpp:latest
+      MAX_CONCURRENT_SANDBOXES: 4
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      socket-proxy:
+        condition: service_started
+    networks: [public-net, internal-net]   # the ONLY bridge between the two networks
+    restart: unless-stopped
+
+  # ---------- Database: no published port, unreachable from the host ----------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal-net]
+    restart: unless-stopped
+
+  # ---------- Filtered Docker API: only container endpoints allowed ----------
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1   # /containers/* (create, start, wait, logs, delete)
+      POST: 1         # allow non-GET methods (needed to create/start/delete)
+      # Everything else stays denied (403):
+      EXEC: 0
+      IMAGES: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      BUILD: 0
+      SYSTEM: 0
+      SECRETS: 0
+      SERVICES: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal-net]
+    restart: unless-stopped
+
+  # ---------- Sidecar: streams HTTP error alerts from the nginx log volume ----------
+  log-shipper:
+    image: timberio/vector:0.39.0-alpine
+    command: ["--config", "/etc/vector/vector.yaml"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: "none"           # cannot talk to anything
+    volumes:
+      - nginx_logs:/var/log/nginx/judge:ro          # shared volume, read-only
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - vector_data:/var/lib/vector                 # file-offset checkpoints
+    depends_on: [nginx]
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  nginx_logs:
+  vector_data:
+
+networks:
+  public-net:
+    driver: bridge
+  internal-net:
+    driver: bridge
+    internal: true   # no route to the internet, not reachable from the host
