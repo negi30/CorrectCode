@@ -8,9 +8,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Pull requests: a new push cancels the old run (only the latest matters).
+# main: runs queue instead, so a deploy is never cut off halfway. If several
+# pushes land quickly, GitHub keeps only the newest waiting run, and it
+# contains all of the earlier changes anyway.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
