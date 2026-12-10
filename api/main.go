@@ -41,9 +41,13 @@ func main() {
 	// Remove sandboxes left behind by a previous crash.
 	go sandbox.reapOrphans(context.Background())
 
-	app := &App{db: db, sandbox: sandbox}
+	app := &App{db: db, sandbox: sandbox, auth: newAuth()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", app.handleHealth)
+	mux.HandleFunc("GET /api/auth/check", app.handleAuthCheck)
+	mux.HandleFunc("GET /api/me", app.handleMe)
+	mux.HandleFunc("POST /api/login", app.handleLogin)
+	mux.HandleFunc("POST /api/logout", app.handleLogout)
 	mux.HandleFunc("GET /api/problems", app.handleListProblems)
 	mux.HandleFunc("GET /api/problems/{id}", app.handleGetProblem)
 	mux.HandleFunc("POST /api/run", app.handleRun)
@@ -156,7 +160,7 @@ func logRequests(next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		if r.URL.Path != "/api/health" {
+		if r.URL.Path != "/api/health" && r.URL.Path != "/api/auth/check" {
 			log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
 		}
 	})

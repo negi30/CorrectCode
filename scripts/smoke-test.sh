@@ -5,9 +5,12 @@ set -uo pipefail
 URL="${1:-http://localhost:8080}"
 pass=0; fail=0
 
-# Use the site's password if one is configured (exported by `make test` from .env)
+# Sign in if the site has a password (exported by `make test` from .env).
+# Login gives a session cookie; every later request sends it.
 CURL_AUTH=()
-if [[ -n "${BASIC_AUTH_PASSWORD:-}" ]]; then CURL_AUTH=(-u "${BASIC_AUTH_USER:-admin}:${BASIC_AUTH_PASSWORD}"); fi
+JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
+login() { python3 -c 'import json,sys; print(json.dumps({"username": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2" |
+  curl -s -o /dev/null -w '%{http_code}' -c "$JAR" -X POST "$URL/api/login" -H 'Content-Type: application/json' --data-binary @-; }
 
 # json_field <json> <field>  (tiny extractor, avoids needing jq)
 json_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2], ""))' "$1" "$2"; }
@@ -28,11 +31,20 @@ for _ in $(seq 1 60); do curl -sf "$URL/api/health" >/dev/null && break; sleep 2
 
 echo "▶ Basics"
 check "health endpoint" "$(curl -s "$URL/api/health")" '"ok"'
+if [[ -n "${BASIC_AUTH_PASSWORD:-}" ]]; then
+  echo "▶ Login"
+  check "API without login → 401" "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/problems")" "401"
+  check "page without login → login screen" "$(curl -s -o /dev/null -w '%{http_code} ' -D - "$URL/" | tr -d '\r' | grep -i '^location:' | tr 'A-Z' 'a-z')" "location: /login"
+  check "wrong password rejected" "$(login "${BASIC_AUTH_USER:-admin}" "not-the-password")" "401"
+  check "right password accepted" "$(login "${BASIC_AUTH_USER:-admin}" "$BASIC_AUTH_PASSWORD")" "200"
+  CURL_AUTH=(-b "$JAR")
+fi
 check "problems are seeded" "$(curl -s ${CURL_AUTH[@]+"${CURL_AUTH[@]}"} "$URL/api/problems")" 'a-plus-b'
 
 echo "▶ Judging (problem 1 = A + B)"
 r=$(post submit "$(body python 'a,b=map(int,input().split());print(a+b)' 1)"); sleep_between
 check "Python correct → AC" "$(json_field "$r" verdict)" "AC"
+if [[ "$(json_field "$r" attempt)" =~ ^[1-9][0-9]*$ ]]; then echo "  ✅ submission has an attempt number"; ((pass++)); else echo "  ❌ submission has no attempt number"; ((fail++)); fi
 r=$(post submit "$(body cpp '#include <iostream>
 int main(){long long a,b;std::cin>>a>>b;std::cout<<a+b;}' 1)"); sleep_between
 check "C++ correct → AC" "$(json_field "$r" verdict)" "AC"

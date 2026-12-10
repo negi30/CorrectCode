@@ -13,7 +13,7 @@ cert="/etc/letsencrypt/live/${DOMAIN:-none}/fullchain.pem"
 key="/etc/letsencrypt/live/${DOMAIN:-none}/privkey.pem"
 
 acme='    location /.well-known/acme-challenge/ {
-        auth_basic off;
+        auth_request off;
         root /var/www/certbot;
     }'
 

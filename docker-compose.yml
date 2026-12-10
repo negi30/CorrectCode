@@ -40,6 +40,9 @@ services:
       DOCKER_PROXY_URL: http://socket-proxy:2375
       SANDBOX_PYTHON_IMAGE: judge-sandbox-python:latest
       SANDBOX_CPP_IMAGE: judge-sandbox-cpp:latest
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}       # login checked by the API
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}              # signs login cookies
       MAX_CONCURRENT_SANDBOXES: 4
     read_only: true
     cap_drop: [ALL]

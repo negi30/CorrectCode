@@ -53,6 +53,9 @@ services:
       DOCKER_PROXY_URL: http://socket-proxy:2375
       SANDBOX_PYTHON_IMAGE: ${IMAGE_PREFIX}-sandbox-python:${TAG:-latest}
       SANDBOX_CPP_IMAGE: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}       # login checked by the API
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}              # signs login cookies
       MAX_CONCURRENT_SANDBOXES: ${MAX_CONCURRENT_SANDBOXES:-4}
       APP_VERSION: ${TAG:-latest}
     read_only: true

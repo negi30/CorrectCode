@@ -15,6 +15,7 @@ import (
 type App struct {
 	db      *sql.DB
 	sandbox *SandboxRunner
+	auth    *Auth // nil = login disabled
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +120,7 @@ type TestVerdict struct {
 
 type SubmitResponse struct {
 	SubmissionID int           `json:"submission_id"`
+	Attempt      int           `json:"attempt"` // 1 = first submission on this problem
 	ProblemID    int           `json:"problem_id"`
 	Language     string        `json:"language"`
 	Verdict      string        `json:"verdict"`
@@ -198,6 +200,8 @@ func (a *App) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	).Scan(&resp.SubmissionID); err != nil {
 		log.Printf("save submission: %v", err)
 	}
+	_ = a.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE problem_id = $1 AND id <= $2`,
+		problem.ID, resp.SubmissionID).Scan(&resp.Attempt)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -209,7 +213,8 @@ func (a *App) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := a.db.QueryContext(r.Context(), `
 		SELECT s.id, COALESCE(p.title, '(deleted)'), s.language, s.verdict,
-		       s.passed_count, s.total_count, s.max_runtime_ms, s.created_at
+		       s.passed_count, s.total_count, s.max_runtime_ms, s.created_at,
+		       ROW_NUMBER() OVER (PARTITION BY s.problem_id ORDER BY s.id) AS attempt
 		FROM submissions s LEFT JOIN problems p ON p.id = s.problem_id
 		ORDER BY s.id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -226,11 +231,12 @@ func (a *App) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 		Total        int       `json:"total_count"`
 		MaxRuntimeMs int       `json:"max_runtime_ms"`
 		CreatedAt    time.Time `json:"created_at"`
+		Attempt      int       `json:"attempt"`
 	}
 	out := []row{}
 	for rows.Next() {
 		var s row
-		if err := rows.Scan(&s.ID, &s.Problem, &s.Language, &s.Verdict, &s.Passed, &s.Total, &s.MaxRuntimeMs, &s.CreatedAt); err == nil {
+		if err := rows.Scan(&s.ID, &s.Problem, &s.Language, &s.Verdict, &s.Passed, &s.Total, &s.MaxRuntimeMs, &s.CreatedAt, &s.Attempt); err == nil {
 			out = append(out, s)
 		}
 	}

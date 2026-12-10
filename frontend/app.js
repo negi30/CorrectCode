@@ -77,6 +77,7 @@ function toast(msg, kind = "") {
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+  if (res.status === 401) { location.href = "/login"; throw new Error("Session expired, please sign in again."); }
   if (res.status === 429) throw new Error("Slow down: rate limited by nginx (429). Try again in a second.");
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -523,10 +524,11 @@ async function submit() {
       state.solved.add(r.problem_id);
       store.set("solved", [...state.solved]);
       renderProblemList();
-      toast(first ? "🎉 Accepted! Problem solved." : "Accepted again ✓", "ok");
+      const tries = r.attempt > 1 ? ` on attempt #${r.attempt}` : r.attempt === 1 ? " on the first try" : "";
+      toast(first ? `🎉 Accepted${tries}! Problem solved.` : `Accepted again${tries} ✓`, "ok");
     }
     $("console-result").replaceChildren(
-      verdictHeader(r.verdict, `${r.passed_count} / ${r.total_count} test cases passed · max ${r.max_runtime_ms} ms`),
+      verdictHeader(r.verdict, `${r.attempt ? `Attempt #${r.attempt} · ` : ""}${r.passed_count} / ${r.total_count} test cases passed · max ${r.max_runtime_ms} ms`),
       el("div", { class: "tests" }, tiles),
       ...details,
       receipt(r.last_sandbox, r.sandboxes_used)
@@ -547,12 +549,13 @@ async function loadSubmissions() {
       ...(subs.length ? subs.map((s) => el("tr", {},
         el("td", { class: "muted" }, s.id),
         el("td", {}, s.problem),
+        el("td", { class: "muted" }, `#${s.attempt}`),
         el("td", {}, s.language === "cpp" ? "C++" : "Python"),
         el("td", {}, el("span", { class: `verdict-text c-${s.verdict}` }, VERDICT_TEXT[s.verdict] || s.verdict)),
         el("td", {}, `${s.passed_count}/${s.total_count}`),
         el("td", {}, `${s.max_runtime_ms} ms`),
         el("td", { class: "muted", title: new Date(s.created_at).toLocaleString() }, ago(s.created_at))))
-      : [el("tr", {}, el("td", { colspan: "7", class: "muted" }, "No submissions yet. Solve something!"))])
+      : [el("tr", {}, el("td", { colspan: "8", class: "muted" }, "No submissions yet. Solve something!"))])
     );
   } catch { /* ignore */ }
 }
@@ -648,3 +651,18 @@ setupEditor();
 setupSplitters();
 renderEditor();
 loadProblems().catch((e) => $("problem").replaceChildren(el("p", { class: "muted" }, `Could not load problems: ${e.message}`)));
+
+// ---------- signed-in user + sign out ----------
+(async () => {
+  try {
+    const res = await fetch("/api/me");
+    const me = res.ok ? await res.json() : null;
+    if (!me || !me.auth || !me.user) return; // login turned off (local dev)
+    $("user-chip").classList.remove("hidden");
+    $("user-name").textContent = me.user;
+    $("btn-logout").addEventListener("click", async () => {
+      await fetch("/api/logout", { method: "POST" }).catch(() => {});
+      location.href = "/login";
+    });
+  } catch { /* ignore */ }
+})();
