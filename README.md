@@ -234,4 +234,4 @@ Seeding is idempotent: existing slugs are skipped.
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Neil Negi
