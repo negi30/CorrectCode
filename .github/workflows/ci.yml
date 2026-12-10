@@ -136,6 +136,8 @@ jobs:
           # Short-lived login: GITHUB_TOKEN expires when this job ends.
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_USER" --password-stdin
           export TAG
+          # Remember the deployed version so a manual `docker compose up -d` keeps it
+          sed -i '/^TAG=/d' .env && echo "TAG=$TAG" >> .env
           docker compose -f docker-compose.deploy.yml --profile sandboxes pull
           docker compose -f docker-compose.deploy.yml up -d --remove-orphans
           docker logout ghcr.io

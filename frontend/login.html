@@ -70,7 +70,6 @@
     @keyframes blink { 50% { opacity: 0; } }
     .shake { animation: shake .35s; }
     @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
-    footer { margin-top: 14px; text-align: center; color: var(--muted); font-size: 11.5px; }
     @media (prefers-reduced-motion: reduce) { .cursor, .shake { animation: none; } }
   </style>
 </head>
@@ -83,7 +82,7 @@
           <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 16.5l5.5 5.5L24 10.5" /></svg></span>
           <span class="name">Correct<span>Code</span></span>
         </div>
-        <p class="line"><span class="c"># online judge · every run in a throw-away, air-gapped container</span></p>
+        <p class="line"><span class="c"># online judge</span></p>
         <p class="line"><span class="c"># this server runs real code, so access is password protected</span></p>
         <div class="gap"></div>
         <p class="line"><span class="k">$</span> ssh <span class="s">judge@correctcode</span></p>
@@ -103,7 +102,6 @@
         </form>
       </div>
     </div>
-    <footer>Session lasts 7 days · stored as a secure, HttpOnly cookie</footer>
   </main>
 
   <script>

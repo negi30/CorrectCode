@@ -6,6 +6,17 @@ The interesting part is the infrastructure. Every submission runs inside a **bra
 
 > A hands-on DevOps project covering multi-stage and distroless builds, custom bridge networks, named volumes, bind mounts, sidecars, CI/CD, and cloud deployment.
 
+## 🌐 Try it live
+
+**https://correctcode.duckdns.org**
+
+| | |
+|---|---|
+| Username | `openuser` |
+| Password | `AWHWWqCX50mAWvv5` |
+
+The login is shared and public on purpose. It keeps bots and crawlers off a small free server, while anyone reading this can try the judge.
+
 ---
 
 ## Architecture
@@ -153,7 +164,7 @@ In your repo: **Settings → Secrets and variables → Actions → New repositor
 ### 3. Ship it
 
 Push to `main` (or **Actions → CI/CD → Run workflow**). The pipeline will lint, test, scan, publish multi-arch images to GHCR, then SSH in and run `docker compose pull && up -d`, and finally health-check the site.
-Open `http://<public-ip>` and log in as `admin` with your `BASIC_AUTH_PASSWORD`.
+Open `http://<public-ip>` and sign in with the `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` from the server's `.env`.
 
 Every later push redeploys automatically, tagged with the commit SHA. **Rollback** = re-run an older successful workflow run.
 
