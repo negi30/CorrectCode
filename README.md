@@ -17,6 +17,8 @@ The interesting part is the infrastructure. Every submission runs inside a **bra
 
 The login is shared and public on purpose. It keeps bots and crawlers off a small free server, while anyone reading this can try the judge.
 
+> **Note:** everyone signs in with the same account, so the **Submissions** tab is one shared list: you'll see other visitors' submissions, and they'll see yours. Attempt numbers count every submission on a problem, not just yours. Only **Submit** adds to the list. **Run** (and the Attack Lab) is a scratch test that isn't saved there.
+
 ---
 
 ## Architecture
