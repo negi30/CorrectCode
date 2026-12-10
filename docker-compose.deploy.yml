@@ -28,10 +28,14 @@ services:
     environment:
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}
       BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+      DOMAIN: ${DOMAIN:-}            # set it + get a certificate => HTTPS (see README)
     ports:
       - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     volumes:
       - nginx_logs:/var/log/nginx/judge
+      - letsencrypt:/etc/letsencrypt:ro      # certificates (written by certbot)
+      - certbot_www:/var/www/certbot:ro      # challenge files for Let's Encrypt
     depends_on:
       api:
         condition: service_healthy
@@ -114,10 +118,22 @@ services:
     image: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
     profiles: [sandboxes]
 
+  # Run on demand only (`run --rm certbot ...`): issues / renews the free
+  # Let's Encrypt certificate using files nginx serves on port 80.
+  certbot:
+    image: certbot/certbot:latest
+    profiles: [tls]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    network_mode: bridge
+
 volumes:
   pg_data:
   nginx_logs:
   vector_data:
+  letsencrypt:
+  certbot_www:
 
 networks:
   public-net:

@@ -37,14 +37,26 @@ usermod -aG docker "$APP_USER" || true
 
 # ---- 2. OS firewall: Oracle's Ubuntu images REJECT everything except SSH ----
 if command -v iptables >/dev/null 2>&1; then
-  if ! iptables -C INPUT -p tcp --dport 80 -m state --state NEW -j ACCEPT 2>/dev/null; then
-    log "opening TCP 80 in iptables..."
-    iptables -I INPUT 1 -p tcp --dport 80 -m state --state NEW -j ACCEPT
-    if command -v netfilter-persistent >/dev/null 2>&1; then
-      netfilter-persistent save
+  for port in 80 443; do
+    if ! iptables -C INPUT -p tcp --dport "$port" -m state --state NEW -j ACCEPT 2>/dev/null; then
+      log "opening TCP $port in iptables..."
+      iptables -I INPUT 1 -p tcp --dport "$port" -m state --state NEW -j ACCEPT
     fi
+  done
+  if command -v netfilter-persistent >/dev/null 2>&1; then
+    netfilter-persistent save
   fi
 fi
+
+# ---- 2b. Small servers (e.g. the free 1 GB AMD micro): add 2 GB swap ----
+mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+if [ "$mem_mb" -lt 2048 ] && [ ! -f /swapfile ]; then
+  log "only ${mem_mb} MB RAM: adding 2 GB swap..."
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  echo "/swapfile none swap sw 0 0" >> /etc/fstab
+fi
+SANDBOXES=4
+[ "$mem_mb" -lt 2048 ] && SANDBOXES=1   # run one untrusted program at a time
 
 # ---- 3. App directory + secrets (only created once, never overwritten) ----
 mkdir -p "$APP_DIR"
@@ -56,12 +68,14 @@ if [ ! -f "$APP_DIR/.env" ]; then
 IMAGE_PREFIX=ghcr.io/${owner}/correctcode
 TAG=latest
 HTTP_PORT=80
+HTTPS_PORT=443
+DOMAIN=
 POSTGRES_USER=judge
 POSTGRES_DB=judgedb
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 BASIC_AUTH_USER=admin
 BASIC_AUTH_PASSWORD=${BASIC_AUTH_PASSWORD}
-MAX_CONCURRENT_SANDBOXES=4
+MAX_CONCURRENT_SANDBOXES=${SANDBOXES}
 EOF
   chmod 600 "$APP_DIR/.env"
 fi
@@ -80,6 +94,19 @@ docker compose -f docker-compose.deploy.yml exec -T postgres \
 find backups -name 'db-*.sql.gz' -mtime +7 -delete
 EOF
 chmod 755 /etc/cron.daily/correctcode-backup
+
+# ---- 5. Daily HTTPS certificate renewal (does nothing until DOMAIN is set) ----
+cat > /etc/cron.daily/correctcode-cert-renew <<'EOF'
+#!/bin/sh
+set -e
+cd /opt/correctcode
+[ -f docker-compose.deploy.yml ] || exit 0
+. ./.env
+[ -n "${DOMAIN:-}" ] || exit 0
+docker compose -f docker-compose.deploy.yml run --rm certbot renew -q --webroot -w /var/www/certbot
+docker compose -f docker-compose.deploy.yml exec -T nginx nginx -s reload
+EOF
+chmod 755 /etc/cron.daily/correctcode-cert-renew
 
 log "done. Website login -> user: admin  (password is in $APP_DIR/.env)"
 log "next: add DEPLOY_HOST + DEPLOY_SSH_KEY secrets in GitHub and push to main."

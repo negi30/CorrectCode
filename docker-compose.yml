@@ -21,6 +21,8 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./frontend:/usr/share/nginx/html:ro
       - ./nginx/40-basic-auth.sh:/docker-entrypoint.d/40-basic-auth.sh:ro
+      - ./nginx/41-tls.sh:/docker-entrypoint.d/41-tls.sh:ro
+      - ./nginx/app.conf:/etc/nginx/app.conf:ro
       # Named volume: logs survive `docker compose down` / container recreation
       - nginx_logs:/var/log/nginx/judge
     depends_on:
