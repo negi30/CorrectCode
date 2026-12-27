@@ -147,7 +147,9 @@ jobs:
           docker logout ghcr.io
           docker image prune -f
           for i in $(seq 1 30); do
-            if curl -sf http://localhost/api/health; then echo; echo "Deployed $TAG"; exit 0; fi
+            # -L follows the HTTPS redirect (a bare 301 is not "healthy"); -k because the
+            # certificate is for the domain, not localhost. Only the API's own reply counts.
+            if curl -sfkL --max-time 5 http://localhost/api/health | grep '"status":"ok"'; then echo "Deployed $TAG"; exit 0; fi
             sleep 2
           done
           echo "Health check failed"; docker compose -f docker-compose.deploy.yml logs --tail 50; exit 1
