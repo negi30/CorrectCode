@@ -86,7 +86,7 @@ make up      # builds sandbox images + API, starts everything
 Open **http://localhost:8080**.
 
 ```bash
-make test    # 20 end-to-end checks: verdicts + sandbox escape attempts
+make test    # end-to-end checks: verdicts + sandbox escape attempts
 ```
 
 Other useful commands (`make help` lists them all):
@@ -118,12 +118,12 @@ Other useful commands (`make help` lists them all):
 - **Sandbox receipt** on every run: container ID, image, network, limits, lifetime, and "destroyed ✓".
 - **Under the Hood tab**: live sandbox counters, an architecture map, verdict chart, and every Docker concept used, with the file that shows it.
 - **Attack Lab**: one-click hostile programs to prove the isolation.
-- **Optional password login** (nginx basic auth) controlled from `.env`.
+- **Optional password login** controlled from `.env`: checked by nginx and again by the API itself.
 
 ## Deploy for free with no laptop involved
 
 ```
-git push ──► GitHub Actions ──► test (20 e2e checks + Trivy)
+git push ──► GitHub Actions ──► test (e2e checks + Trivy on all 5 images)
                      │
                      └─► build amd64 + arm64 images ──► GHCR (free registry)
                                                           │
@@ -165,10 +165,12 @@ In your repo: **Settings → Secrets and variables → Actions → New repositor
 
 ### 3. Ship it
 
-Push to `main` (or **Actions → CI/CD → Run workflow**). The pipeline will lint, test, scan, publish multi-arch images to GHCR, then SSH in and run `docker compose pull && up -d`, and finally health-check the site.
+Push to `main` (or **Actions → CI/CD → Run workflow**). The pipeline will lint, test, scan, publish multi-arch images to GHCR, then SSH in, download the new images, restart, and health-check the site. If the new version is unhealthy, the previous one is started again and the run is marked as failed. Test results, scan results and the deployment result are shown on the run's **Summary** page.
 Open `http://<public-ip>` and sign in with the `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` from the server's `.env`.
 
-Every later push redeploys automatically, tagged with the commit SHA. **Rollback** = re-run an older successful workflow run.
+Every later push redeploys automatically, tagged with the commit SHA. To go back by hand, re-run an older successful workflow run. The server keeps the last 3 versions.
+
+Using your own server? Replace the pinned SSH host key in `.github/workflows/ci.yml` (step "Set up SSH") with the output of `ssh-keyscan -t ed25519 <public-ip>`.
 
 ### 4. HTTPS on the bare IP address (automatic)
 
@@ -180,7 +182,8 @@ Once `DOMAIN` and its certificate work, the deploy job also gets a certificate f
 |---|---|
 | Docker engine + `/var/run/docker.sock` | the sandboxes *are* containers, so the server's Docker must create them |
 | `/opt/correctcode/.env` | secrets should never be in git or in images |
-| `pg_data`, `nginx_logs` volumes | that's your data; backed up nightly to `/opt/correctcode/backups` |
+| `pg_data` volume | the database; backed up nightly to `/opt/correctcode/backups` (last 7 days, on the same server) |
+| `nginx_logs` volume | access logs; **not** backed up |
 
 ## Try to break it 🧪
 
@@ -212,7 +215,10 @@ isolated-code-judge/
 ├── frontend/             UI (plain HTML/CSS/JS, no build step)
 ├── vector/               sidecar alert pipeline + Dockerfile
 ├── scripts/smoke-test.sh end-to-end tests
+├── scripts/scan-images.sh, ci-summary.sh   Trivy scans + the CI report
 ├── deploy/server-setup.sh one-time server bootstrap (cloud-init)
+├── deploy/release.sh     runs on the server: deploy, health check, rollback, cleanup
+├── deploy/backup.sh      runs on the server: nightly database backup
 ├── .github/workflows/    CI/CD: lint → test → scan → publish → deploy
 ├── docker-compose.yml          dev (bind mounts)
 ├── docker-compose.prod.yml     prod override (baked images)
@@ -227,7 +233,7 @@ Add an entry to `starterProblems()` in `api/db.go` with a unique `slug` and its 
 ```bash
 docker compose up -d --build api
 ```
-Seeding is idempotent: existing slugs are skipped.
+Problems are refreshed from this file every time the API starts: existing slugs are updated (their ids and submissions are kept).
 
 ## Known limitations / ideas for next steps
 

@@ -58,7 +58,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":8080",
-		Handler:           logRequests(mux),
+		Handler:           logRequests(app.requireLogin(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      120 * time.Second,
 	}

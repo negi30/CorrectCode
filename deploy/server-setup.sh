@@ -85,14 +85,9 @@ chown -R "$APP_USER":"$APP_USER" "$APP_DIR"
 # ---- 4. Nightly database backup (keeps the last 7 days on the server) ----
 cat > /etc/cron.daily/correctcode-backup <<'EOF'
 #!/bin/sh
-set -e
-mkdir -p /opt/correctcode/backups
-cd /opt/correctcode
-[ -f docker-compose.deploy.yml ] || exit 0
-. ./.env
-docker compose -f docker-compose.deploy.yml exec -T postgres \
-  pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > "backups/db-$(date +%F).sql.gz"
-find backups -name 'db-*.sql.gz' -mtime +7 -delete
+# backup.sh arrives with the first deploy
+[ -x /opt/correctcode/backup.sh ] || exit 0
+exec /opt/correctcode/backup.sh
 EOF
 chmod 755 /etc/cron.daily/correctcode-backup
 

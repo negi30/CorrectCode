@@ -98,6 +98,24 @@ func setSession(w http.ResponseWriter, r *http.Request, value string, maxAge int
 	})
 }
 
+// requireLogin makes the API check the session itself, so it stays protected even
+// if something other than nginx can reach its port. These paths must stay open.
+func (app *App) requireLogin(next http.Handler) http.Handler {
+	open := map[string]bool{
+		"/api/health": true, "/api/auth/check": true, "/api/me": true,
+		"/api/login": true, "/api/logout": true,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if app.auth != nil && !open[r.URL.Path] {
+			if _, ok := app.auth.valid(r); !ok {
+				writeError(w, http.StatusUnauthorized, "login required")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // GET /api/auth/check : 204 = logged in (or login disabled), 401 = not.
 func (app *App) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 	if app.auth == nil {
