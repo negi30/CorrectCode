@@ -88,35 +88,71 @@ type seedProblem struct {
 	cases                         []seedCase
 }
 
-// seedProblems inserts the starter problem set. It is idempotent: a problem
-// whose slug already exists is left alone.
+// seedProblems writes the starter problem set. The code is the source of truth:
+// a problem that already exists (same slug) gets its text, limits and tests
+// refreshed, and keeps its id so old submissions still point to it.
 func seedProblems(db *sql.DB) {
 	for _, p := range starterProblems() {
-		var id int
-		err := db.QueryRow(`
-			INSERT INTO problems (slug, title, difficulty, description, time_limit_ms, memory_limit_mb)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (slug) DO NOTHING
-			RETURNING id`,
-			p.slug, p.title, p.difficulty, p.desc, p.tlMs, p.memMB,
-		).Scan(&id)
-		if err == sql.ErrNoRows {
-			continue // already seeded
-		}
-		if err != nil {
+		if err := seedOne(db, p); err != nil {
 			log.Printf("seed %s: %v", p.slug, err)
-			continue
 		}
-		for i, c := range p.cases {
-			if _, err := db.Exec(
-				`INSERT INTO test_cases (problem_id, ordinal, input_data, expected_output, is_hidden) VALUES ($1, $2, $3, $4, $5)`,
-				id, i+1, c.in, c.out, c.hidden,
-			); err != nil {
-				log.Printf("seed %s case %d: %v", p.slug, i+1, err)
-			}
-		}
-		log.Printf("seeded problem %q with %d test cases", p.slug, len(p.cases))
 	}
+}
+
+// seedOne runs in one transaction, so a problem is never left without tests.
+func seedOne(db *sql.DB, p seedProblem) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+
+	var id int
+	if err := tx.QueryRow(`
+		INSERT INTO problems (slug, title, difficulty, description, time_limit_ms, memory_limit_mb)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (slug) DO UPDATE SET
+			title = EXCLUDED.title, difficulty = EXCLUDED.difficulty, description = EXCLUDED.description,
+			time_limit_ms = EXCLUDED.time_limit_ms, memory_limit_mb = EXCLUDED.memory_limit_mb
+		RETURNING id`,
+		p.slug, p.title, p.difficulty, p.desc, p.tlMs, p.memMB,
+	).Scan(&id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM test_cases WHERE problem_id = $1`, id); err != nil {
+		return err
+	}
+	for i, c := range p.cases {
+		if _, err := tx.Exec(
+			`INSERT INTO test_cases (problem_id, ordinal, input_data, expected_output, is_hidden) VALUES ($1, $2, $3, $4, $5)`,
+			id, i+1, c.in, c.out, c.hidden,
+		); err != nil {
+			return fmt.Errorf("case %d: %w", i+1, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// bigTwoSum: every number is even except the last, and the target is odd, so
+// the only valid pair is the last two positions.
+func bigTwoSum(n int) seedCase {
+	nums := make([]string, n)
+	for i := range nums {
+		nums[i] = strconv.Itoa(2 * i)
+	}
+	nums[n-1] = "1000001"
+	target := 2*(n-2) + 1000001
+	return seedCase{fmt.Sprintf("%d %d\n%s\n", n, target, strings.Join(nums, " ")), fmt.Sprintf("%d %d", n-2, n-1), true}
+}
+
+func bigXOR(n int) seedCase {
+	nums, x := make([]string, n), 0
+	for i := range nums {
+		v := (i*7919 + 13) % 1000000001
+		nums[i] = strconv.Itoa(v)
+		x ^= v
+	}
+	return seedCase{fmt.Sprintf("%d\n%s\n", n, strings.Join(nums, " ")), strconv.Itoa(x), true}
 }
 
 func starterProblems() []seedProblem {
@@ -140,8 +176,10 @@ func starterProblems() []seedProblem {
 	return []seedProblem{
 		{
 			slug: "a-plus-b", title: "A + B", difficulty: "Easy", tlMs: 1000, memMB: 64,
-			desc: "Read two integers A and B (|A|, |B| ≤ 3·10^9) separated by a space and print A + B.\n\n" +
-				"Watch out: the answer can overflow a 32-bit int.",
+			desc: "Add two whole numbers and print the result.\n\n" +
+				"Input:\nOne line with two integers, A and B, separated by a space.\n\n" +
+				"Output:\nOne integer: A + B.\n\n" +
+				"Limits:\nA and B are between -3,000,000,000 and 3,000,000,000. In C++ use long long, because int is too small.",
 			cases: []seedCase{
 				{"1 2\n", "3", false},
 				{"-5 10\n", "5", false},
@@ -152,41 +190,57 @@ func starterProblems() []seedProblem {
 		},
 		{
 			slug: "fizzbuzz", title: "FizzBuzz", difficulty: "Easy", tlMs: 1000, memMB: 64,
-			desc: "Read N. For every i from 1 to N print one line: \"FizzBuzz\" if i is divisible by 15, " +
-				"\"Fizz\" if divisible by 3, \"Buzz\" if divisible by 5, otherwise i itself.",
+			desc: "Count from 1 to N, replacing some of the numbers with words:\n" +
+				"• divisible by both 3 and 5: print FizzBuzz\n" +
+				"• divisible by 3 only: print Fizz\n" +
+				"• divisible by 5 only: print Buzz\n" +
+				"• anything else: print the number\n\n" +
+				"Input:\nOne integer, N.\n\n" +
+				"Output:\nN lines, one for each number from 1 to N.\n\n" +
+				"Limits:\nN is between 1 and 1,000.",
 			cases: []seedCase{
 				{"5\n", fizz(5), false},
 				{"15\n", fizz(15), false},
 				{"1\n", fizz(1), true},
 				{"100\n", fizz(100), true},
+				{"1000\n", fizz(1000), true},
 			},
 		},
 		{
-			slug: "two-sum", title: "Two Sum Indices", difficulty: "Easy", tlMs: 1500, memMB: 128,
-			desc: "Line 1: N and target T. Line 2: N integers a[0..N-1].\n" +
-				"Print the 0-based indices i < j (space separated) such that a[i] + a[j] = T. " +
-				"Exactly one answer exists.",
+			slug: "two-sum", title: "Two Sum", difficulty: "Easy", tlMs: 1500, memMB: 128,
+			desc: "In a list of N integers, find the two that add up to the target T, and print their positions.\n\n" +
+				"Input:\nLine 1: two integers, N and T.\nLine 2: the N integers in the list, separated by spaces.\n\n" +
+				"Output:\nThe two positions, smaller one first, separated by a space. Positions start at 0.\n\n" +
+				"Limits:\nN is between 2 and 1,000. Exactly one pair works, and you can't use the same position twice.",
 			cases: []seedCase{
 				{"4 9\n2 7 11 15\n", "0 1", false},
 				{"3 6\n3 2 4\n", "1 2", false},
 				{"5 -3\n-5 2 8 -10 1\n", "0 1", true},
 				{"6 1000000000\n500000000 1 2 3 4 500000000\n", "0 5", true},
+				bigTwoSum(1000),
 			},
 		},
 		{
-			slug: "streaming-xor", title: "Streaming XOR (64 MB)", difficulty: "Medium", tlMs: 1500, memMB: 64,
-			desc: "Line 1: N. Line 2: N integers. Print the bitwise XOR of all of them.\n\n" +
-				"Memory limit is only 64 MB — great for seeing an MLE verdict if you store too much.",
+			slug: "streaming-xor", title: "XOR of a List", difficulty: "Easy", tlMs: 1500, memMB: 64,
+			desc: "Combine all the numbers in a list with XOR (the ^ operator in both Python and C++) and print the result. " +
+				"For example, 5 ^ 1 = 4.\n\n" +
+				"Input:\nLine 1: one integer, N.\nLine 2: N integers, separated by spaces.\n\n" +
+				"Output:\nOne integer: the XOR of all N numbers.\n\n" +
+				"Limits:\nN is between 1 and 10,000. Each number is between 0 and 1,000,000,000.",
 			cases: []seedCase{
 				{"5\n4 1 2 1 2\n", "4", false},
 				{"3\n7 7 7\n", "7", true},
 				{"4\n1024 2048 1024 4096\n", "6144", true},
+				bigXOR(10000),
 			},
 		},
 		{
 			slug: "count-primes", title: "Count Primes ≤ N", difficulty: "Medium", tlMs: 2000, memMB: 128,
-			desc: "Read N (1 ≤ N ≤ 5·10^6) and print how many primes are ≤ N.\n\n" +
-				"Trial division will hit TLE on the hidden tests — use a sieve.",
+			desc: "Count how many prime numbers there are from 1 to N. " +
+				"A prime is a number greater than 1 that divides evenly only by 1 and itself.\n\n" +
+				"Input:\nOne integer, N.\n\n" +
+				"Output:\nOne integer: how many primes are less than or equal to N.\n\n" +
+				"Limits:\nN is between 1 and 5,000,000. Testing each number separately is likely to be too slow in Python, so try a sieve.",
 			cases: []seedCase{
 				{"10\n", "4", false},
 				{"100\n", "25", false},

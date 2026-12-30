@@ -27,6 +27,108 @@ int main() {
 }
 `,
 };
+// Starter code per problem (by slug). Both languages read the same input into
+// the same variable names, so only the solution is left to write.
+const PROBLEM_STARTERS = {
+  "a-plus-b": {
+    python: `a, b = map(int, input().split())
+
+# your code: print a + b
+`,
+    cpp: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    long long a, b;
+    cin >> a >> b;
+
+    // your code: print a + b
+
+    return 0;
+}
+`,
+  },
+  "fizzbuzz": {
+    python: `n = int(input())
+
+# your code: print one line for each number from 1 to n
+`,
+    cpp: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    int n;
+    cin >> n;
+
+    // your code: print one line for each number from 1 to n
+
+    return 0;
+}
+`,
+  },
+  "two-sum": {
+    python: `n, target = map(int, input().split())
+nums = list(map(int, input().split()))
+
+# your code: print the two positions
+`,
+    cpp: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    int n;
+    long long target;
+    cin >> n >> target;
+    vector<long long> nums(n);
+    for (auto &x : nums) cin >> x;
+
+    // your code: print the two positions
+
+    return 0;
+}
+`,
+  },
+  "streaming-xor": {
+    python: `n = int(input())
+nums = list(map(int, input().split()))
+
+# your code: print the XOR of all the numbers
+`,
+    cpp: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    int n;
+    cin >> n;
+    vector<int> nums(n);
+    for (auto &x : nums) cin >> x;
+
+    // your code: print the XOR of all the numbers
+
+    return 0;
+}
+`,
+  },
+  "count-primes": {
+    python: `n = int(input())
+
+# your code: print how many primes are <= n
+`,
+    cpp: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    int n;
+    cin >> n;
+
+    // your code: print how many primes are <= n
+
+    return 0;
+}
+`,
+  },
+};
+const starterFor = (lang) => PROBLEM_STARTERS[state.current?.slug]?.[lang] ?? STARTERS[lang];
 const FILE_NAMES = { python: "main.py", cpp: "main.cpp" };
 
 // Hostile programs to show off the sandbox. All are Python.
@@ -275,7 +377,9 @@ async function selectProblem(id) {
       el("span", { class: "chip" }, `⏱ ${p.time_limit_ms} ms`),
       el("span", { class: "chip" }, `▣ ${p.memory_limit_mb} MB`),
       state.solved.has(p.id) && el("span", { class: "chip Easy" }, "✓ Solved")),
-    el("p", { class: "desc" }, p.description),
+    // "Input:", "Output:" and "Limits:" lines become bold headings.
+    el("p", { class: "desc" }, ...p.description.split(/^((?:Input|Output|Limits):)$/m)
+      .map((part, i) => (i % 2 ? el("b", {}, part) : part))),
     ...samples.map((s, i) =>
       el("div", { class: "example" },
         el("h3", {}, `Example ${i + 1}:`),
@@ -311,7 +415,9 @@ function restoreCode() {
   const lang = $("lang").value;
   store.set("lang", lang);
   $("file-tab").textContent = FILE_NAMES[lang];
-  $("code").value = localStorage.getItem(codeKey()) ?? STARTERS[lang];
+  // Untouched copies of the old generic starter are replaced by the new one.
+  const saved = localStorage.getItem(codeKey());
+  $("code").value = saved === null || saved === STARTERS[lang] ? starterFor(lang) : saved;
   renderEditor();
 }
 
