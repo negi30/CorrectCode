@@ -29,6 +29,7 @@ services:
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}
       BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
       DOMAIN: ${DOMAIN:-}            # set it + get a certificate => HTTPS (see README)
+      SERVER_IP: ${SERVER_IP:-}      # optional: public IP with its own certificate => https://<ip>
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"

@@ -170,6 +170,19 @@ Open `http://<public-ip>` and sign in with the `BASIC_AUTH_USER` / `BASIC_AUTH_P
 
 Every later push redeploys automatically, tagged with the commit SHA. **Rollback** = re-run an older successful workflow run.
 
+### 4. Optional: HTTPS on the bare IP address
+
+Needs `DOMAIN` and its certificate to be working already, and certbot 5.4 or newer. On the server, in `/opt/correctcode`:
+
+```bash
+echo "SERVER_IP=<public-ip>" >> .env
+docker compose -f docker-compose.deploy.yml run --rm certbot certonly --webroot -w /var/www/certbot \
+  --preferred-profile shortlived --ip-address <public-ip> --cert-name <public-ip>
+docker compose -f docker-compose.deploy.yml up -d --force-recreate nginx
+```
+
+IP certificates last only about 6 days; the daily renewal job from `server-setup.sh` renews them.
+
 ### What still lives on the server (and why)
 
 | Thing | Why it can't be avoided |
