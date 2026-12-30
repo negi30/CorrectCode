@@ -154,3 +154,30 @@ jobs:
           done
           echo "Health check failed"; docker compose -f docker-compose.deploy.yml logs --tail 50; exit 1
           EOF
+      # Gives https://<ip> its own certificate. Runs after a healthy deploy and never
+      # fails it. Does nothing when DEPLOY_HOST is a name, or the certificate exists
+      # (the server's daily cron job renews it).
+      - name: HTTPS certificate for the bare IP (first time only)
+        if: steps.check.outputs.enabled == 'true'
+        continue-on-error: true
+        run: |
+          if ! [[ "$DEPLOY_HOST" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then echo "DEPLOY_HOST is not an IPv4 address; skipping"; exit 0; fi
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" "IP=$DEPLOY_HOST bash -s" <<'EOF'
+          set -euo pipefail
+          cd /opt/correctcode
+          dc() { docker compose -f docker-compose.deploy.yml "$@" </dev/null; }   # keep this script's stdin
+          grep -q '^DOMAIN=.' .env || { echo "DOMAIN not set; skipping"; exit 0; }
+          if dc exec -T nginx test -f "/etc/letsencrypt/live/$IP/fullchain.pem" && grep -qx "SERVER_IP=$IP" .env; then
+            echo "IP certificate already set up"; exit 0
+          fi
+          dc --profile tls pull -q certbot
+          dc run --rm certbot certonly --non-interactive --keep-until-expiring --webroot -w /var/www/certbot \
+            --preferred-profile shortlived --ip-address "$IP" --cert-name "$IP"
+          sed -i '/^SERVER_IP=/d' .env && echo "SERVER_IP=$IP" >> .env
+          dc up -d --force-recreate --no-deps nginx
+          for i in $(seq 1 15); do
+            if curl -sf --max-time 5 "https://$IP/api/health"; then echo; echo "https://$IP is ready"; exit 0; fi
+            sleep 2
+          done
+          echo "Certificate issued, but https://$IP did not answer"; exit 1
+          EOF
