@@ -19,7 +19,7 @@ services:
     restart: always
   postgres:
     restart: always
-  socket-proxy:
+  launcher:
     restart: always
   log-shipper:
     build: ./vector

@@ -3,8 +3,8 @@
 //   - runs untrusted Python / C++ inside throw-away, air-gapped containers,
 //   - grades submissions against hidden test cases (AC/WA/TLE/MLE/RE/CE).
 //
-// It never touches /var/run/docker.sock directly: it talks HTTP to a
-// filtered "socket proxy" container on an internal-only network.
+// It never touches /var/run/docker.sock: it asks the launcher (launcher.go, the
+// same program started with -launcher) on an internal-only network.
 package main
 
 import (
@@ -27,15 +27,21 @@ const (
 )
 
 func main() {
-	healthcheck := flag.Bool("healthcheck", false, "probe the local /api/health endpoint and exit")
+	healthcheck := flag.Bool("healthcheck", false, "probe the local health endpoint and exit")
+	launcherMode := flag.Bool("launcher", false, "run as the sandbox launcher instead of the API")
 	flag.Parse()
 	if *healthcheck {
 		os.Exit(runHealthcheck())
 	}
 
+	if *launcherMode {
+		runLauncher()
+		return
+	}
+
 	cfg := loadConfig()
 	db := mustOpenDB(cfg.DatabaseURL)
-	docker := newDockerClient(cfg.DockerProxyURL)
+	docker := newDockerClient(cfg.LauncherURL)
 	sandbox := newSandboxRunner(docker, cfg)
 
 	// Remove sandboxes left behind by a previous crash.
@@ -81,26 +87,32 @@ func main() {
 }
 
 type Config struct {
-	DatabaseURL    string
-	DockerProxyURL string
-	PythonImage    string
-	CppImage       string
-	MaxConcurrent  int
+	DatabaseURL   string
+	LauncherURL   string
+	PythonImage   string
+	CppImage      string
+	MaxConcurrent int
 }
 
 func loadConfig() Config {
+	cfg := sandboxConfig()
+	cfg.DatabaseURL = mustEnv("DATABASE_URL")
+	cfg.LauncherURL = envOr("LAUNCHER_URL", "http://launcher:2375")
+	return cfg
+}
+
+// sandboxConfig is the part shared by the API and the launcher.
+func sandboxConfig() Config {
 	return Config{
-		DatabaseURL:    mustEnv("DATABASE_URL"),
-		DockerProxyURL: envOr("DOCKER_PROXY_URL", "http://socket-proxy:2375"),
-		PythonImage:    envOr("SANDBOX_PYTHON_IMAGE", "judge-sandbox-python:latest"),
-		CppImage:       envOr("SANDBOX_CPP_IMAGE", "judge-sandbox-cpp:latest"),
-		MaxConcurrent:  envInt("MAX_CONCURRENT_SANDBOXES", 4),
+		PythonImage:   envOr("SANDBOX_PYTHON_IMAGE", "judge-sandbox-python:latest"),
+		CppImage:      envOr("SANDBOX_CPP_IMAGE", "judge-sandbox-cpp:latest"),
+		MaxConcurrent: envInt("MAX_CONCURRENT_SANDBOXES", 4),
 	}
 }
 
 func runHealthcheck() int {
 	c := http.Client{Timeout: 2 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:8080/api/health")
+	resp, err := c.Get(envOr("HEALTH_URL", "http://127.0.0.1:8080/api/health"))
 	if err != nil {
 		return 1
 	}

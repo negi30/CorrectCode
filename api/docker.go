@@ -1,15 +1,7 @@
 package main
 
-// A deliberately tiny Docker Engine API client (plain HTTP + JSON).
-// Writing it by hand instead of importing the official SDK keeps the
-// binary small and shows exactly which endpoints the judge needs:
-//   POST   /containers/create
-//   POST   /containers/{id}/start
-//   POST   /containers/{id}/wait
-//   GET    /containers/{id}/json
-//   GET    /containers/{id}/logs
-//   DELETE /containers/{id}
-//   GET    /containers/json      (orphan reaper)
+// A tiny client for the launcher (launcher.go), which starts sandboxes for us.
+// The API has no way to talk to Docker itself.
 
 import (
 	"bytes"
@@ -19,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 )
 
@@ -61,13 +52,13 @@ func readAPIError(resp *http.Response) error {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(b, &e) == nil && e.Message != "" {
-		return fmt.Errorf("docker %d: %s", resp.StatusCode, e.Message)
+		return fmt.Errorf("launcher %d: %s", resp.StatusCode, e.Message)
 	}
-	return fmt.Errorf("docker %d: %s", resp.StatusCode, string(b))
+	return fmt.Errorf("launcher %d: %s", resp.StatusCode, string(b))
 }
 
-func (d *dockerClient) create(ctx context.Context, spec map[string]any) (string, error) {
-	resp, err := d.do(ctx, http.MethodPost, "/containers/create", spec)
+func (d *dockerClient) create(ctx context.Context, sr SandboxRequest) (string, error) {
+	resp, err := d.do(ctx, http.MethodPost, "/sandboxes", sr)
 	if err != nil {
 		return "", err
 	}
@@ -88,7 +79,7 @@ func (d *dockerClient) create(ctx context.Context, spec map[string]any) (string,
 }
 
 func (d *dockerClient) start(ctx context.Context, id string) error {
-	resp, err := d.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil)
+	resp, err := d.do(ctx, http.MethodPost, "/sandboxes/"+id+"/start", nil)
 	if err != nil {
 		return err
 	}
@@ -101,7 +92,7 @@ func (d *dockerClient) start(ctx context.Context, id string) error {
 
 // wait blocks until the container exits and returns its exit code.
 func (d *dockerClient) wait(ctx context.Context, id string) (int, error) {
-	resp, err := d.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil)
+	resp, err := d.do(ctx, http.MethodPost, "/sandboxes/"+id+"/wait", nil)
 	if err != nil {
 		return -1, err
 	}
@@ -119,7 +110,7 @@ func (d *dockerClient) wait(ctx context.Context, id string) (int, error) {
 }
 
 func (d *dockerClient) oomKilled(ctx context.Context, id string) bool {
-	resp, err := d.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil)
+	resp, err := d.do(ctx, http.MethodGet, "/sandboxes/"+id+"/json", nil)
 	if err != nil {
 		return false
 	}
@@ -135,7 +126,7 @@ func (d *dockerClient) oomKilled(ctx context.Context, id string) bool {
 
 // logs returns stdout and stderr, each capped at limit bytes.
 func (d *dockerClient) logs(ctx context.Context, id string, limit int64) (string, string, error) {
-	resp, err := d.do(ctx, http.MethodGet, "/containers/"+id+"/logs?stdout=1&stderr=1", nil)
+	resp, err := d.do(ctx, http.MethodGet, "/sandboxes/"+id+"/logs", nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -148,16 +139,15 @@ func (d *dockerClient) logs(ctx context.Context, id string, limit int64) (string
 func (d *dockerClient) remove(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	resp, err := d.do(ctx, http.MethodDelete, "/containers/"+id+"?force=true&v=true", nil)
+	resp, err := d.do(ctx, http.MethodDelete, "/sandboxes/"+id, nil)
 	if err == nil {
 		resp.Body.Close()
 	}
 }
 
-// listByLabel returns IDs of all containers (running or not) with the label.
-func (d *dockerClient) listByLabel(ctx context.Context, label string) ([]string, error) {
-	filters, _ := json.Marshal(map[string][]string{"label": {label}})
-	resp, err := d.do(ctx, http.MethodGet, "/containers/json?all=1&filters="+url.QueryEscape(string(filters)), nil)
+// list returns the IDs of all sandboxes, running or not.
+func (d *dockerClient) list(ctx context.Context) ([]string, error) {
+	resp, err := d.do(ctx, http.MethodGet, "/sandboxes", nil)
 	if err != nil {
 		return nil, err
 	}

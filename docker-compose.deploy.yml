@@ -58,7 +58,7 @@ services:
     stop_grace_period: 30s   # the API lets running requests finish for up to 20 s
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
-      DOCKER_PROXY_URL: http://socket-proxy:2375
+      LAUNCHER_URL: http://launcher:2375
       SANDBOX_PYTHON_IMAGE: ${IMAGE_PREFIX}-sandbox-python:${TAG:-latest}
       SANDBOX_CPP_IMAGE: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}       # login checked by the API
@@ -70,8 +70,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      socket-proxy:
-        condition: service_started
+      launcher:
+        condition: service_healthy
     networks: [public-net, internal-net]
 
   postgres:
@@ -98,8 +98,11 @@ services:
     networks: [internal-net]
     restart: always
 
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4
+  launcher:
+    image: ${IMAGE_PREFIX}-api:${TAG:-latest}      # same program as the API, started with -launcher
+    command: ["-launcher"]
+    user: "0:0"            # docker.sock belongs to root; every other root power is dropped
+    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
@@ -107,16 +110,10 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
     environment:
-      CONTAINERS: 1
-      POST: 1
-      EXEC: 0
-      IMAGES: 0
-      VOLUMES: 0
-      NETWORKS: 0
-      BUILD: 0
-      SYSTEM: 0
-      SECRETS: 0
-      SERVICES: 0
+      SANDBOX_PYTHON_IMAGE: ${IMAGE_PREFIX}-sandbox-python:${TAG:-latest}
+      SANDBOX_CPP_IMAGE: ${IMAGE_PREFIX}-sandbox-cpp:${TAG:-latest}
+      MAX_CONCURRENT_SANDBOXES: ${MAX_CONCURRENT_SANDBOXES:-4}
+      HEALTH_URL: http://127.0.0.1:2375/health
     volumes:
       # The ONE unavoidable host dependency: the sandboxes are containers,
       # so something must talk to the server's Docker engine.

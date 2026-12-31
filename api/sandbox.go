@@ -99,24 +99,29 @@ type SandboxRunner struct {
 
 func newSandboxRunner(d *dockerClient, cfg Config) *SandboxRunner {
 	return &SandboxRunner{
-		docker:   d,
-		slots:    make(chan struct{}, cfg.MaxConcurrent),
-		maxSlots: cfg.MaxConcurrent,
-		started:  time.Now(),
-		languages: map[string]Language{
-			"python": {
-				Name: "python", Label: "Python 3.12", Image: cfg.PythonImage, Ext: "py",
-				Run: "python3 -I -B /tmp/main.py",
-			},
-			"cpp": {
-				Name: "cpp", Label: "C++20 (g++ -O2)", Image: cfg.CppImage, Ext: "cpp",
-				// -ftemplate-depth / -fmax-errors defuse "compiler bombs".
-				Compile:       "g++ -O2 -std=c++20 -pipe -fmax-errors=5 -ftemplate-depth=128 -o /box/app /tmp/main.cpp",
-				Run:           "/box/app",
-				CompileBudget: 10 * time.Second,
-				MinCgroupMB:   320,
-				UseUlimitV:    true,
-			},
+		docker:    d,
+		slots:     make(chan struct{}, cfg.MaxConcurrent),
+		maxSlots:  cfg.MaxConcurrent,
+		started:   time.Now(),
+		languages: languageTable(cfg),
+	}
+}
+
+// languageTable is used by both the API and the launcher.
+func languageTable(cfg Config) map[string]Language {
+	return map[string]Language{
+		"python": {
+			Name: "python", Label: "Python 3.12", Image: cfg.PythonImage, Ext: "py",
+			Run: "python3 -I -B /tmp/main.py",
+		},
+		"cpp": {
+			Name: "cpp", Label: "C++20 (g++ -O2)", Image: cfg.CppImage, Ext: "cpp",
+			// -ftemplate-depth / -fmax-errors defuse "compiler bombs".
+			Compile:       "g++ -O2 -std=c++20 -pipe -fmax-errors=5 -ftemplate-depth=128 -o /box/app /tmp/main.cpp",
+			Run:           "/box/app",
+			CompileBudget: 10 * time.Second,
+			MinCgroupMB:   320,
+			UseUlimitV:    true,
 		},
 	}
 }
@@ -226,7 +231,7 @@ func sandboxTmpfs(l Language) map[string]string {
 	return tmpfs
 }
 
-// buildSpec is the complete container definition sent to Docker.
+// buildSpec is the complete container definition. Only the launcher uses it.
 func buildSpec(l Language, req SandboxRequest) map[string]any {
 	memBytes := int64(sandboxMemoryMB(l, req)) * 1024 * 1024
 	env := []string{"STDIN_DATA=" + req.Stdin, "LANG=C.UTF-8"}
@@ -323,7 +328,7 @@ func (s *SandboxRunner) run(ctx context.Context, l Language, req SandboxRequest)
 	}
 
 	born := time.Now()
-	id, err := s.docker.create(ctx, buildSpec(l, req))
+	id, err := s.docker.create(ctx, req)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -447,7 +452,7 @@ func extractRuntime(stderr string) (int64, string, bool) {
 // reapOrphans removes sandbox containers left over from a crash/restart.
 func (s *SandboxRunner) reapOrphans(ctx context.Context) {
 	for attempt := 0; attempt < 10; attempt++ {
-		ids, err := s.docker.listByLabel(ctx, sandboxLabel)
+		ids, err := s.docker.list(ctx)
 		if err == nil {
 			for _, id := range ids {
 				s.docker.remove(id)
@@ -457,7 +462,7 @@ func (s *SandboxRunner) reapOrphans(ctx context.Context) {
 			}
 			return
 		}
-		time.Sleep(2 * time.Second) // socket proxy may still be starting
+		time.Sleep(2 * time.Second) // the launcher may still be starting
 	}
 }
 

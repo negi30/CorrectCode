@@ -34,7 +34,7 @@ flowchart LR
 
     subgraph internal-net [internal-net · internal: true · no internet]
         P[(postgres)]
-        S[socket-proxy<br/>filtered Docker API]
+        S[launcher<br/>starts sandboxes, nothing else]
     end
 
     N -->|/api/*| A
@@ -52,7 +52,7 @@ flowchart LR
 | `nginx` | nginx:1.27-alpine | public-net (only published port) | **bind mounts** `:ro` for config and UI, **named volume** for logs | Single entry point. Rate-limits code execution to 2 req/s per IP |
 | `api` | Go → **distroless**, **15 MB** | public-net **and** internal-net | stateless, `read_only: true` | Multi-stage build, no shell, non-root, all capabilities dropped |
 | `postgres` | postgres:16-alpine | internal-net only | **named volume** `pg_data` | No port exposed. The host and the internet can't reach it |
-| `socket-proxy` | tecnativa/docker-socket-proxy | internal-net only | `docker.sock:ro` | The API never gets the raw Docker socket, only `/containers/*` endpoints |
+| `launcher` | same image as the API, started with `-launcher` | internal-net only | `docker.sock` | The only container that can reach Docker. The API can only ask "run this Python/C++ with these limits"; the launcher writes every container setting itself |
 | `log-shipper` | Vector (alpine) | **none** | logs volume `:ro` | Sidecar that turns 4xx/5xx and nginx errors into alerts |
 | sandbox (temporary) | `judge-sandbox-python` / `judge-sandbox-cpp` | **none** | tmpfs `/tmp` (noexec) and `/box` (C++ binary only) | Runs untrusted code, then gets deleted |
 
@@ -60,7 +60,7 @@ flowchart LR
 
 1. The browser `POST`s `/api/submit` to **nginx**, which rate-limits and forwards it to the **api**.
 2. The API loads the problem and **all** its test cases (hidden ones included) from **Postgres**.
-3. For each test case, it asks the **socket proxy** to create a container with:
+3. For each test case, it asks the **launcher** for a sandbox. The launcher creates a container with:
    `NetworkMode: none`, `ReadonlyRootfs`, `User 1000`, `CapDrop ALL`, `no-new-privileges`, `Memory = MemorySwap`, `PidsLimit 64`, `NanoCpus 1e9`.
 4. The user's code and input travel as **environment variables** and are never pasted into a shell command (no injection). A fixed script writes them to files and runs the program under GNU `timeout`. C++ is compiled once per submission in its own sandbox, and the binary is handed to each test's container.
 5. The API waits, reads the logs, checks `OOMKilled`, and decides the verdict:
@@ -206,7 +206,8 @@ isolated-code-judge/
 ├── api/                  Go judge service (multi-stage → distroless)
 │   ├── main.go           server, routes, config, healthcheck flag
 │   ├── sandbox.go        container spec, limits, verdict logic
-│   ├── docker.go         minimal Docker Engine API client
+│   ├── launcher.go       the only code that talks to Docker; starts sandboxes, nothing else
+│   ├── docker.go         the API's client for the launcher
 │   ├── handlers.go       /api/run, /api/submit, /api/problems, ...
 │   └── db.go             schema + seeded problems and tests
 ├── sandboxes/python/     runtime image for untrusted Python
@@ -237,7 +238,7 @@ Problems are refreshed from this file every time the API starts: existing slugs 
 
 ## Known limitations / ideas for next steps
 
-- **The socket proxy still allows `POST /containers/create`.** A compromised API could ask for a privileged container. Next steps: run the sandboxes with gVisor (`runtime: runsc`) or put a policy-enforcing proxy in front.
+- **Sandboxes share the server's kernel.** A kernel bug could still let code escape. Next step: run them with gVisor (`runtime: runsc`).
 - No user accounts yet. Ideas: login, leaderboards, a queue (Redis) for async judging.
 - Kubernetes: move sandboxes to Jobs with NetworkPolicies and ResourceQuotas.
 

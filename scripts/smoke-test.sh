@@ -78,6 +78,17 @@ r=$(post run "$(body python 'import os,shutil
 shutil.copy("/bin/busybox","/tmp/bb");os.chmod("/tmp/bb",0o755);os.execv("/tmp/bb",["bb","echo","ESCAPED"])')"); sleep_between
 check "/tmp is noexec" "$r" "Permission denied"
 
+echo "▶ Launcher (what a hacked API could try)"
+NET="${INTERNAL_NET:-isolated-code-judge_internal-net}"
+# ask <method> <path> <json> : call the launcher from the internal network, print the HTTP status
+ask() { docker run --rm --network "$NET" "${PY_IMAGE:-judge-sandbox-python:latest}" python3 -c 'import sys,urllib.request as u,urllib.error as e
+try: print(u.urlopen(u.Request("http://launcher:2375"+sys.argv[2],sys.argv[3].encode() or None,method=sys.argv[1]),timeout=10).status)
+except e.HTTPError as x: print(x.code)' "$1" "$2" "$3" 2>&1 | tail -n 1; }
+check "launcher is reachable" "$(ask GET /sandboxes "")" "200"
+check "raw Docker API is not available" "$(ask POST /containers/create '{"Image":"alpine","HostConfig":{"Privileged":true}}')" "404"
+check "privileged sandbox refused" "$(ask POST /sandboxes '{"language":"python","mode":"source","code":"1","time_limit_ms":1000,"mem_limit_mb":64,"HostConfig":{"Privileged":true}}')" "400"
+check "other containers are off limits" "$(ask DELETE "/sandboxes/$(docker ps -q --no-trunc --filter label=com.docker.compose.service=postgres | head -n 1)" "")" "404"
+
 echo "▶ Infrastructure"
 check "API container has no shell (distroless)" "$(docker compose exec -T api sh -c 'echo hi' 2>&1)" "exec"
 check "postgres has no published port" "$(docker compose port postgres 5432 2>&1)" ""

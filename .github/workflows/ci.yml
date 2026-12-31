@@ -30,6 +30,9 @@ jobs:
       - name: go vet
         working-directory: api
         run: go vet ./...
+      - name: Unit tests (sandbox settings + launcher rules)
+        working-directory: api
+        run: go test ./...
       - name: Check shell scripts
         run: shellcheck -S error scripts/*.sh deploy/*.sh nginx/*.sh
 

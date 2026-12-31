@@ -2,7 +2,7 @@ name: isolated-code-judge
 
 # ┌──────────── public-net ────────────┐   ┌──────── internal-net (internal: true) ────────┐
 # │ browser → nginx:80 ──→ api:8080 ───┼───┼──→ postgres:5432                               │
-# │                                    │   │──→ socket-proxy:2375 ──→ /var/run/docker.sock  │
+# │                                    │   │──→ launcher:2375 ──→ /var/run/docker.sock      │
 # └────────────────────────────────────┘   └───────────────────────────────────────────────┘
 #   log-shipper: network_mode none, reads nginx_logs volume read-only
 #   sandboxes:   created on demand by the API, network none, read-only rootfs
@@ -44,7 +44,7 @@ services:
     stop_grace_period: 30s   # the API lets running requests finish for up to 20 s
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
-      DOCKER_PROXY_URL: http://socket-proxy:2375
+      LAUNCHER_URL: http://launcher:2375
       SANDBOX_PYTHON_IMAGE: judge-sandbox-python:latest
       SANDBOX_CPP_IMAGE: judge-sandbox-cpp:latest
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-admin}       # login checked by the API
@@ -57,8 +57,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      socket-proxy:
-        condition: service_started
+      launcher:
+        condition: service_healthy
     networks: [public-net, internal-net]   # the ONLY bridge between the two networks
     restart: unless-stopped
 
@@ -84,24 +84,20 @@ services:
     networks: [internal-net]
     restart: unless-stopped
 
-  # ---------- Filtered Docker API: only container endpoints allowed ----------
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4
+  # ---------- Launcher: the only container that can reach Docker; starts sandboxes, nothing else ----------
+  launcher:
+    image: isolated-code-judge-api:latest      # same program as the API, started with -launcher
+    command: ["-launcher"]
+    user: "0:0"            # docker.sock belongs to root; every other root power is dropped
+    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     environment:
-      CONTAINERS: 1   # /containers/* (create, start, wait, logs, delete)
-      POST: 1         # allow non-GET methods (needed to create/start/delete)
-      # Everything else stays denied (403):
-      EXEC: 0
-      IMAGES: 0
-      VOLUMES: 0
-      NETWORKS: 0
-      BUILD: 0
-      SYSTEM: 0
-      SECRETS: 0
-      SERVICES: 0
+      SANDBOX_PYTHON_IMAGE: judge-sandbox-python:latest
+      SANDBOX_CPP_IMAGE: judge-sandbox-cpp:latest
+      MAX_CONCURRENT_SANDBOXES: 4
+      HEALTH_URL: http://127.0.0.1:2375/health
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [internal-net]
