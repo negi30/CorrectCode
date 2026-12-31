@@ -88,7 +88,7 @@ func (a *App) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := a.sandbox.Execute(r.Context(), lang, req.Code, req.Stdin, defaultRunTL, defaultRunMemM)
+	res, err := a.sandbox.Execute(r.Context(), lang, req.Code, "", req.Stdin, defaultRunTL, defaultRunMemM)
 	if err != nil {
 		sandboxError(w, err)
 		return
@@ -155,15 +155,36 @@ func (a *App) handleSubmit(w http.ResponseWriter, r *http.Request) {
 
 	resp := SubmitResponse{ProblemID: problem.ID, Language: lang.Name, TotalCount: len(cases), Verdict: "AC"}
 
-	// Like most online judges: run tests in order and stop at the first failure.
-	for _, tc := range cases {
-		res, err := a.sandbox.Execute(r.Context(), lang, req.Code, tc.Input, problem.TimeLimitMs, problem.MemoryLimitMB)
+	// Compiled languages: build once, then run that binary in every test's container.
+	var binary string
+	var compileFailed *ExecResult
+	if lang.Compile != "" {
+		bin, res, err := a.sandbox.Compile(r.Context(), lang, req.Code)
 		if err != nil {
 			sandboxError(w, err)
 			return
 		}
-
 		resp.Sandboxes++
+		binary = bin
+		if res.Status != StatusOK {
+			compileFailed = &res
+		}
+	}
+
+	// Like most online judges: run tests in order and stop at the first failure.
+	for _, tc := range cases {
+		var res ExecResult
+		if compileFailed != nil {
+			res = *compileFailed // reported on the first test
+		} else {
+			var err error
+			res, err = a.sandbox.Execute(r.Context(), lang, req.Code, binary, tc.Input, problem.TimeLimitMs, problem.MemoryLimitMB)
+			if err != nil {
+				sandboxError(w, err)
+				return
+			}
+			resp.Sandboxes++
+		}
 		resp.LastSandbox = res.Sandbox
 		v := TestVerdict{Ordinal: tc.Ordinal, Hidden: tc.Hidden, RuntimeMs: res.RuntimeMs}
 		switch {

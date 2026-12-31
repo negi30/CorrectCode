@@ -62,7 +62,7 @@ flowchart LR
 2. The API loads the problem and **all** its test cases (hidden ones included) from **Postgres**.
 3. For each test case, it asks the **socket proxy** to create a container with:
    `NetworkMode: none`, `ReadonlyRootfs`, `User 1000`, `CapDrop ALL`, `no-new-privileges`, `Memory = MemorySwap`, `PidsLimit 64`, `NanoCpus 1e9`.
-4. The user's code and input travel as **environment variables** and are never pasted into a shell command (no injection). A fixed script writes them to files, compiles (C++), and runs the program under GNU `timeout`.
+4. The user's code and input travel as **environment variables** and are never pasted into a shell command (no injection). A fixed script writes them to files and runs the program under GNU `timeout`. C++ is compiled once per submission in its own sandbox, and the binary is handed to each test's container.
 5. The API waits, reads the logs, checks `OOMKilled`, and decides the verdict:
 
 | Verdict | How it is detected |
@@ -238,7 +238,6 @@ Problems are refreshed from this file every time the API starts: existing slugs 
 ## Known limitations / ideas for next steps
 
 - **The socket proxy still allows `POST /containers/create`.** A compromised API could ask for a privileged container. Next steps: run the sandboxes with gVisor (`runtime: runsc`) or put a policy-enforcing proxy in front.
-- C++ is recompiled for every test case. Compiling once and reusing the binary would be faster.
 - No user accounts yet. Ideas: login, leaderboards, a queue (Redis) for async judging.
 - Kubernetes: move sandboxes to Jobs with NetworkPolicies and ResourceQuotas.
 

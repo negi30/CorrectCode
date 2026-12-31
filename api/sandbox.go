@@ -13,9 +13,12 @@ package main
 // as environment variables and written to files by a fixed script.
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"strconv"
 	"strings"
@@ -123,22 +126,63 @@ func (s *SandboxRunner) language(name string) (Language, bool) {
 	return l, ok
 }
 
+// What a sandbox is asked to do.
+const (
+	modeSource  = "source"  // write the code, compile it if needed, run it
+	modeCompile = "compile" // compile only, print the binary (gzip + base64)
+	modeBinary  = "binary"  // run a binary made by an earlier modeCompile sandbox
+)
+
+const (
+	tooBigRC       = 43         // the binary does not fit in maxBinaryBytes
+	maxBinaryBytes = 800 * 1024 // gzip + base64; must stay well below Linux's 2 MB limit for all env vars
+	binaryChunk    = 100 * 1024 // Linux allows at most 128 KB per env var
+)
+
+// SandboxRequest is everything that can vary between two sandboxes.
+// All other container settings are fixed in buildSpec.
+type SandboxRequest struct {
+	Language    string `json:"language"`
+	Mode        string `json:"mode"`
+	Code        string `json:"code,omitempty"`
+	Binary      string `json:"binary,omitempty"`
+	Stdin       string `json:"stdin,omitempty"`
+	TimeLimitMs int    `json:"time_limit_ms"`
+	MemLimitMB  int    `json:"mem_limit_mb"`
+}
+
 // buildScript returns the fixed shell script executed in the sandbox.
 // Only trusted values (from our own Language table and integers) are
-// formatted into it; user code/stdin come from env vars.
-func buildScript(l Language, timeLimitMs, memLimitMB int) string {
+// formatted into it; user code, binary and stdin come from env vars.
+func buildScript(l Language, req SandboxRequest) string {
 	var b strings.Builder
-	b.WriteString("printf '%s' \"$USER_CODE\" > /tmp/main." + l.Ext + "\n")
+	if req.Mode == modeBinary {
+		vars := ""
+		for i := range chunks(req.Binary, binaryChunk) {
+			vars += fmt.Sprintf(" \"$BIN_%d\"", i)
+		}
+		b.WriteString("printf '%s'" + vars + " | base64 -d | gzip -d > /box/app && chmod 700 /box/app\n")
+		b.WriteString("unset" + strings.NewReplacer("\"", "", "$", "").Replace(vars) + "\n")
+	} else {
+		b.WriteString("printf '%s' \"$USER_CODE\" > /tmp/main." + l.Ext + "\n")
+	}
 	b.WriteString("printf '%s' \"$STDIN_DATA\" > /tmp/input.txt\n")
 	b.WriteString("unset USER_CODE STDIN_DATA\n")
 	b.WriteString("ulimit -f 16384\n") // max file size written by the program
-	if l.Compile != "" {
+	if l.Compile != "" && req.Mode != modeBinary {
 		fmt.Fprintf(&b, "if ! %s; then exit %d; fi\n", l.Compile, compileFailRC)
 	}
+	if req.Mode == modeCompile {
+		b.WriteString("gzip -c /box/app | base64 -w0 > /tmp/app.b64\n")
+		fmt.Fprintf(&b, "if [ \"$(stat -c %%s /tmp/app.b64)\" -gt %d ]; then exit %d; fi\n", maxBinaryBytes, tooBigRC)
+		b.WriteString("cat /tmp/app.b64\n")
+		b.WriteString("echo \"" + runtimeMarker + "0\" >&2\n")
+		return b.String()
+	}
 	b.WriteString("start=$(date +%s%N)\n")
-	run := fmt.Sprintf("timeout --foreground -k 0.3 %.3f %s < /tmp/input.txt", float64(timeLimitMs)/1000, l.Run)
+	run := fmt.Sprintf("timeout --foreground -k 0.3 %.3f %s < /tmp/input.txt", float64(req.TimeLimitMs)/1000, l.Run)
 	if l.UseUlimitV {
-		run = fmt.Sprintf("( ulimit -v %d; %s )", memLimitMB*1024, run)
+		run = fmt.Sprintf("( ulimit -v %d; %s )", req.MemLimitMB*1024, run)
 	}
 	b.WriteString(run + "\n")
 	b.WriteString("rc=$?\n")
@@ -148,25 +192,30 @@ func buildScript(l Language, timeLimitMs, memLimitMB int) string {
 	return b.String()
 }
 
-// Execute runs code once with the given stdin and limits.
-func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin string, timeLimitMs, memLimitMB int) (ExecResult, error) {
-	// Bound how many sandboxes run at once so one user can't exhaust the host.
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	case <-ctx.Done():
-		return ExecResult{}, ctx.Err()
+func chunks(s string, n int) []string {
+	var out []string
+	for len(s) > n {
+		out = append(out, s[:n])
+		s = s[n:]
 	}
+	return append(out, s)
+}
 
-	cgroupMB := memLimitMB
-	if cgroupMB < l.MinCgroupMB {
-		cgroupMB = l.MinCgroupMB
+// sandboxMemoryMB is the container's hard memory limit.
+func sandboxMemoryMB(l Language, req SandboxRequest) int {
+	mb := req.MemLimitMB
+	if req.Mode == modeBinary {
+		mb += 32 // no compiler here: just room for the shell and the binary in /box
+	} else if mb < l.MinCgroupMB {
+		mb = l.MinCgroupMB
 	}
-	if cgroupMB < 48 {
-		cgroupMB = 48 // interpreter boot headroom
+	if mb < 48 {
+		mb = 48 // interpreter boot headroom
 	}
-	memBytes := int64(cgroupMB) * 1024 * 1024
+	return mb
+}
 
+func sandboxTmpfs(l Language) map[string]string {
 	tmpfs := map[string]string{
 		"/tmp": "rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700",
 	}
@@ -174,13 +223,30 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 		// Compiled binaries need an exec-able dir; keep it tiny and separate.
 		tmpfs["/box"] = "rw,exec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700"
 	}
+	return tmpfs
+}
 
-	spec := map[string]any{
+// buildSpec is the complete container definition sent to Docker.
+func buildSpec(l Language, req SandboxRequest) map[string]any {
+	memBytes := int64(sandboxMemoryMB(l, req)) * 1024 * 1024
+	env := []string{"STDIN_DATA=" + req.Stdin, "LANG=C.UTF-8"}
+	if req.Mode == modeBinary {
+		for i, c := range chunks(req.Binary, binaryChunk) {
+			env = append(env, fmt.Sprintf("BIN_%d=%s", i, c))
+		}
+	} else {
+		env = append(env, "USER_CODE="+req.Code)
+	}
+	logSize := "1m"
+	if req.Mode == modeCompile {
+		logSize = "4m" // the binary is read back from the log, so it must not be rotated away
+	}
+	return map[string]any{
 		"Image":           l.Image,
 		"User":            "1000:1000",
 		"WorkingDir":      "/tmp",
-		"Cmd":             []string{"sh", "-c", buildScript(l, timeLimitMs, memLimitMB)},
-		"Env":             []string{"USER_CODE=" + code, "STDIN_DATA=" + stdin, "LANG=C.UTF-8"},
+		"Cmd":             []string{"sh", "-c", buildScript(l, req)},
+		"Env":             env,
 		"Labels":          map[string]string{"judge.sandbox": "true", "judge.language": l.Name},
 		"Tty":             false,
 		"AttachStdout":    false,
@@ -189,7 +255,7 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 		"HostConfig": map[string]any{
 			"NetworkMode":    "none",
 			"ReadonlyRootfs": true,
-			"Tmpfs":          tmpfs,
+			"Tmpfs":          sandboxTmpfs(l),
 			"Memory":         memBytes,
 			"MemorySwap":     memBytes, // == Memory -> no swap, OOM kills immediately
 			"NanoCpus":       1_000_000_000,
@@ -197,12 +263,67 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 			"CapDrop":        []string{"ALL"},
 			"SecurityOpt":    []string{"no-new-privileges:true"},
 			"Ulimits":        []map[string]any{{"Name": "nofile", "Soft": 64, "Hard": 64}},
-			"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": "1m"}},
+			"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": logSize}},
 		},
+	}
+}
+
+// Execute runs code once with the given stdin and limits. If binary is set
+// (see Compile), it runs that instead of compiling the code again.
+func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, binary, stdin string, timeLimitMs, memLimitMB int) (ExecResult, error) {
+	req := SandboxRequest{Language: l.Name, Mode: modeSource, Code: code, Stdin: stdin, TimeLimitMs: timeLimitMs, MemLimitMB: memLimitMB}
+	if binary != "" {
+		req.Mode, req.Code, req.Binary = modeBinary, "", binary
+	}
+	return s.run(ctx, l, req)
+}
+
+// Compile builds the code once, so the tests of one submission can share the
+// binary while each test still gets its own fresh container. If it returns no
+// binary and Status OK, the caller should compile per test instead.
+func (s *SandboxRunner) Compile(ctx context.Context, l Language, code string) (string, ExecResult, error) {
+	res, err := s.run(ctx, l, SandboxRequest{Language: l.Name, Mode: modeCompile, Code: code, TimeLimitMs: defaultRunTL, MemLimitMB: defaultRunMemM})
+	if err != nil {
+		return "", res, err
+	}
+	if res.ExitCode == tooBigRC {
+		res.Status = StatusOK
+		return "", res, nil
+	}
+	binary := res.Stdout
+	res.Stdout = ""
+	if res.Status != StatusOK || !validBinary(binary) {
+		return "", res, nil
+	}
+	return binary, res, nil
+}
+
+// validBinary checks that the binary arrived complete (gzip has a checksum).
+func validBinary(b64 string) bool {
+	if b64 == "" || len(b64) > maxBinaryBytes {
+		return false
+	}
+	z, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(b64)))
+	if err != nil {
+		return false
+	}
+	_, err = io.Copy(io.Discard, io.LimitReader(z, 32<<20))
+	return err == nil
+}
+
+// run starts one sandbox, waits for it, reads the result and destroys it.
+func (s *SandboxRunner) run(ctx context.Context, l Language, req SandboxRequest) (ExecResult, error) {
+	timeLimitMs := req.TimeLimitMs
+	// Bound how many sandboxes run at once so one user can't exhaust the host.
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return ExecResult{}, ctx.Err()
 	}
 
 	born := time.Now()
-	id, err := s.docker.create(ctx, spec)
+	id, err := s.docker.create(ctx, buildSpec(l, req))
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -210,9 +331,9 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 	s.total.Add(1)
 	info := &SandboxInfo{
 		ContainerID: id[:12], Image: l.Image, User: "1000:1000", Network: "none", ReadOnly: true,
-		MemoryMB: cgroupMB, CPUs: 1, PidsLimit: 64, CapDrop: "ALL",
+		MemoryMB: sandboxMemoryMB(l, req), CPUs: 1, PidsLimit: 64, CapDrop: "ALL",
 	}
-	for mount := range tmpfs {
+	for mount := range sandboxTmpfs(l) {
 		info.Tmpfs = append(info.Tmpfs, mount)
 	}
 	removed := false
@@ -227,7 +348,10 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 		return ExecResult{}, err
 	}
 
-	hardDeadline := time.Duration(timeLimitMs)*time.Millisecond + l.CompileBudget + startupSlack
+	hardDeadline := time.Duration(timeLimitMs)*time.Millisecond + startupSlack
+	if req.Mode != modeBinary {
+		hardDeadline += l.CompileBudget
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, hardDeadline)
 	defer cancel()
 
@@ -247,7 +371,11 @@ func (s *SandboxRunner) Execute(ctx context.Context, l Language, code, stdin str
 	// Use a fresh context: the request context may be near its end.
 	logCtx, logCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer logCancel()
-	stdout, stderr, _ := s.docker.logs(logCtx, id, outputLimit)
+	limit := int64(outputLimit)
+	if req.Mode == modeCompile {
+		limit = maxBinaryBytes + 1024
+	}
+	stdout, stderr, _ := s.docker.logs(logCtx, id, limit)
 	oom := s.docker.oomKilled(logCtx, id)
 
 	runtimeMs, cleanStderr, sawMarker := extractRuntime(stderr)
